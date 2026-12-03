@@ -196,14 +196,27 @@ end;
 
 function MessageToJSON(const AMsg: TChatMessage): TJSONObject;
 var
-  Calls: TJSONArray;
+  Calls, Images: TJSONArray;
   Call, Fn: TJSONObject;
   I: Integer;
+  MediaType, Data: string;
 begin
   Result := JsonNewObject;
   try
     JsonAddString(Result, 'role', AMsg.Role);
     JsonAddString(Result, 'content', AMsg.Content);
+    if Length(AMsg.Images) > 0 then
+    begin
+      { Ollama takes the bare base64 of each picture. }
+      Images := JsonNewArray;
+      JsonAddValue(Result, 'images', Images);
+      for I := 0 to High(AMsg.Images) do
+      begin
+        if not SplitDataUrl(AMsg.Images[I], MediaType, Data) then
+          raise EOllamaError.Create('Ollama: pictures must be base64 data URLs');
+        JsonArrayAddString(Images, Data);
+      end;
+    end;
 
     if Length(AMsg.ToolCalls) > 0 then
     begin

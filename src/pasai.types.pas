@@ -45,15 +45,22 @@ type
 
   TToolCalls = array of TToolCall;
 
+  { Pictures sent with a message, each as a data URL
+    ("data:image/png;base64,..."). Only vision models read them; providers
+    that cannot send pictures raise instead of dropping them. }
+  TChatImages = array of string;
+
   { A single message in a conversation. LLMs are stateless: the entire
     conversation history is sent again on every API call.
 
     Besides plain text, a message can carry tool traffic:
     - an assistant message may contain ToolCalls (the model asks us to run tools)
-    - a ROLE_TOOL message carries a tool's result back, with ToolName set }
+    - a ROLE_TOOL message carries a tool's result back, with ToolName set
+    A user message may also carry Images (see TChatImages). }
   TChatMessage = record
     Role: string;
     Content: string;
+    Images: TChatImages;
     ToolCalls: TToolCalls;
     ToolName: string;
     ToolCallId: string;
@@ -81,6 +88,10 @@ function ChatMessage(const ARole, AContent: string): TChatMessage;
 function ToolResultMessage(const ACall: TToolCall; const AResult: string): TChatMessage;
 procedure AddMessage(var AMessages: TChatMessages; const ARole, AContent: string);
 procedure AppendMessage(var AMessages: TChatMessages; const AMessage: TChatMessage);
+{ A user message with pictures (data URLs). }
+function ImageMessage(const AContent: string; const AImages: array of string): TChatMessage;
+{ Splits "data:<type>;base64,<data>"; False for anything else. }
+function SplitDataUrl(const AUrl: string; out AMediaType, AData: string): Boolean;
 
 { Compatibility helpers }
 
@@ -126,6 +137,7 @@ begin
     guaranteed to start empty. }
   Result.Role := ARole;
   Result.Content := AContent;
+  Result.Images := nil;
   Result.ToolCalls := nil;
   Result.ToolName := '';
   Result.ToolCallId := '';
@@ -150,6 +162,38 @@ end;
 procedure AddMessage(var AMessages: TChatMessages; const ARole, AContent: string);
 begin
   AppendMessage(AMessages, ChatMessage(ARole, AContent));
+end;
+
+function ImageMessage(const AContent: string; const AImages: array of string): TChatMessage;
+var
+  I: Integer;
+begin
+  Result := ChatMessage(ROLE_USER, AContent);
+  SetLength(Result.Images, Length(AImages));
+  for I := 0 to High(AImages) do
+    Result.Images[I] := AImages[I];
+end;
+
+function SplitDataUrl(const AUrl: string; out AMediaType, AData: string): Boolean;
+var
+  Comma, Marker: Integer;
+  Head: string;
+begin
+  AMediaType := '';
+  AData := '';
+  Result := False;
+  if Copy(AUrl, 1, 5) <> 'data:' then
+    Exit;
+  Comma := Pos(',', AUrl);
+  if Comma = 0 then
+    Exit;
+  Head := Copy(AUrl, 6, Comma - 6);
+  Marker := Pos(';base64', Head);
+  if (Marker = 0) or (Marker + 6 <> Length(Head)) then
+    Exit;
+  AMediaType := Copy(Head, 1, Marker - 1);
+  AData := Copy(AUrl, Comma + 1, MaxInt);
+  Result := (AMediaType <> '') and (AData <> '');
 end;
 
 { Compatibility helpers }

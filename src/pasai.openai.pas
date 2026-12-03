@@ -204,14 +204,34 @@ end;
 
 function MessageToJSON(const AMessage: TChatMessage): TJSONObject;
 var
-  Calls: TJSONArray;
-  Call, Fn: TJSONObject;
+  Calls, Parts: TJSONArray;
+  Call, Fn, Part, Url: TJSONObject;
   I: Integer;
 begin
   Result := JsonNewObject;
   try
     JsonAddString(Result, 'role', AMessage.Role);
-    JsonAddString(Result, 'content', AMessage.Content);
+    if Length(AMessage.Images) = 0 then
+      JsonAddString(Result, 'content', AMessage.Content)
+    else
+    begin
+      { Vision: the content becomes a list of parts, text first. }
+      Parts := JsonNewArray;
+      JsonAddValue(Result, 'content', Parts);
+      Part := JsonNewObject;
+      JsonArrayAdd(Parts, Part);
+      JsonAddString(Part, 'type', 'text');
+      JsonAddString(Part, 'text', AMessage.Content);
+      for I := 0 to High(AMessage.Images) do
+      begin
+        Part := JsonNewObject;
+        JsonArrayAdd(Parts, Part);
+        JsonAddString(Part, 'type', 'image_url');
+        Url := JsonNewObject;
+        JsonAddValue(Part, 'image_url', Url);
+        JsonAddString(Url, 'url', AMessage.Images[I]);
+      end;
+    end;
 
     if Length(AMessage.ToolCalls) > 0 then
     begin
