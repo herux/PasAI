@@ -15,6 +15,12 @@ unit PasAI.Memory;
   - Rolling summary: within a long session, older messages are replaced by
     a summary so the prompt stays small (CompactHistory).
 
+  The summaries are written for one kind of assistant: what to keep (a
+  coach keeps commitments, a designer keeps colours and corrections) and how
+  the two sides are called in the transcript. TSummaryStyle carries that, so
+  any application can reuse the rolling summary with its own instruction;
+  the functions without a style use the coach of the companion example.
+
   Data minimization is part of the design: the extraction prompt forbids
   storing account numbers, ID numbers, passwords and health details. What
   is never stored cannot leak.
@@ -56,6 +62,28 @@ type
     property FileName: string read FFileName;
   end;
 
+  { How conversations are summarized: the system instruction (what the notes
+    keep, in which language) and the names of the two sides in the
+    transcript the model reads. }
+  TSummaryStyle = record
+    Instruction: string;
+    UserLabel: string;
+    AssistantLabel: string;
+  end;
+
+{ The style of the companion example: notes for a personal finance habits
+  coach, "Member" and "Coach". }
+function CoachSummaryStyle: TSummaryStyle;
+
+{ The user and non-empty assistant messages of AMessages as
+  "<label>: <text>" lines (system and tool messages are left out). }
+function ConversationTranscript(const AMessages: TChatMessages; const AStyle: TSummaryStyle): string;
+
+{ Notes merging APrevious with what happened in AMessages, written as
+  AStyle.Instruction asks. }
+function SummarizeConversation(AProvider: TLLMProvider; const AMessages: TChatMessages;
+  const APrevious: string; const AStyle: TSummaryStyle): string;
+
 { Extract durable facts from one exchange and merge them into AProfile.
   Adds "key=value" to AChanges for every fact that is new or changed.
   Does not save the profile. }
@@ -70,7 +98,11 @@ function SummarizeSession(AProvider: TLLMProvider; const AMessages: TChatMessage
 { When AHistory holds more than AMaxMessages, summarize all but the last
   AKeep messages into ANotes and drop them. Returns True if it compacted. }
 function CompactHistory(AProvider: TLLMProvider; var AHistory: TChatMessages;
-  var ANotes: string; AMaxMessages, AKeep: Integer): Boolean;
+  var ANotes: string; AMaxMessages, AKeep: Integer): Boolean; overload;
+
+{ The same with the notes written in AStyle. }
+function CompactHistory(AProvider: TLLMProvider; var AHistory: TChatMessages;
+  var ANotes: string; AMaxMessages, AKeep: Integer; const AStyle: TSummaryStyle): Boolean; overload;
 
 implementation
 
@@ -245,7 +277,18 @@ end;
 
 { Summaries }
 
-function Transcript(const AMessages: TChatMessages): string;
+function CoachSummaryStyle: TSummaryStyle;
+begin
+  Result.Instruction :=
+    'You write notes for a personal finance habits coach. Combine the previous ' +
+    'notes with the new conversation into at most 5 sentences: the member''s ' +
+    'situation, progress, commitments they made, and open questions to follow up. ' +
+    'Write in English. Output only the notes.';
+  Result.UserLabel := 'Member';
+  Result.AssistantLabel := 'Coach';
+end;
+
+function ConversationTranscript(const AMessages: TChatMessages; const AStyle: TSummaryStyle): string;
 var
   I: Integer;
 begin
@@ -255,15 +298,15 @@ begin
        ((AMessages[I].Role = ROLE_ASSISTANT) and (AMessages[I].Content <> '')) then
     begin
       if AMessages[I].Role = ROLE_USER then
-        Result := Result + 'Member: '
+        Result := Result + AStyle.UserLabel + ': '
       else
-        Result := Result + 'Coach: ';
+        Result := Result + AStyle.AssistantLabel + ': ';
       Result := Result + AMessages[I].Content + LineEnding;
     end;
 end;
 
-function SummarizeSession(AProvider: TLLMProvider; const AMessages: TChatMessages;
-  const APrevious: string): string;
+function SummarizeConversation(AProvider: TLLMProvider; const AMessages: TChatMessages;
+  const APrevious: string; const AStyle: TSummaryStyle): string;
 var
   Msgs: TChatMessages;
   Previous: string;
@@ -272,19 +315,21 @@ begin
   if Previous = '' then
     Previous := '(none)';
   Msgs := nil;
-  AddMessage(Msgs, ROLE_SYSTEM,
-    'You write notes for a personal finance habits coach. Combine the previous ' +
-    'notes with the new conversation into at most 5 sentences: the member''s ' +
-    'situation, progress, commitments they made, and open questions to follow up. ' +
-    'Write in English. Output only the notes.');
+  AddMessage(Msgs, ROLE_SYSTEM, AStyle.Instruction);
   AddMessage(Msgs, ROLE_USER,
     'Previous notes:' + LineEnding + Previous + LineEnding + LineEnding +
-    'New conversation:' + LineEnding + Transcript(AMessages));
+    'New conversation:' + LineEnding + ConversationTranscript(AMessages, AStyle));
   Result := Trim(AProvider.Chat(Msgs));
 end;
 
+function SummarizeSession(AProvider: TLLMProvider; const AMessages: TChatMessages;
+  const APrevious: string): string;
+begin
+  Result := SummarizeConversation(AProvider, AMessages, APrevious, CoachSummaryStyle);
+end;
+
 function CompactHistory(AProvider: TLLMProvider; var AHistory: TChatMessages;
-  var ANotes: string; AMaxMessages, AKeep: Integer): Boolean;
+  var ANotes: string; AMaxMessages, AKeep: Integer; const AStyle: TSummaryStyle): Boolean;
 var
   Old: TChatMessages;
   Cut: Integer;
@@ -294,8 +339,14 @@ begin
     Exit;
   Cut := Length(AHistory) - AKeep;
   Old := Copy(AHistory, 0, Cut);
-  ANotes := SummarizeSession(AProvider, Old, ANotes);
+  ANotes := SummarizeConversation(AProvider, Old, ANotes, AStyle);
   AHistory := Copy(AHistory, Cut, AKeep);
+end;
+
+function CompactHistory(AProvider: TLLMProvider; var AHistory: TChatMessages;
+  var ANotes: string; AMaxMessages, AKeep: Integer): Boolean;
+begin
+  Result := CompactHistory(AProvider, AHistory, ANotes, AMaxMessages, AKeep, CoachSummaryStyle);
 end;
 
 end.
